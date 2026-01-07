@@ -6,6 +6,138 @@ const os = require('os');
 const inquirer = require('inquirer');
 const { program } = require('commander');
 
+// 扩展 inquirer 以支持 ESC 键事件
+function enhanceInquirerForEscapeKey() {
+  // 保存原始 prompt 类型
+  const originalPrompt = inquirer.prompt;
+  const originalListPrompt = inquirer.prompt.prompts['list'];
+  const originalInputPrompt = inquirer.prompt.prompts['input'];
+  const originalConfirmPrompt = inquirer.prompt.prompts['confirm'];
+
+  // 装饰 list 类型 prompt，添加 ESC 键支持
+  class EnhancedListPrompt extends originalListPrompt {
+    _run(cb) {
+      const self = this;
+      this.done = cb;
+
+      const events = require('/Users/tendollar/Code/changeModel/claude-profile-npm/node_modules/inquirer/lib/utils/events')(this.rl);
+
+      // 监听 ESC 键事件
+      events.keypress.pipe(
+        require('rxjs/operators').filter(({ key }) => key && key.name === 'escape'),
+        require('rxjs/operators').takeUntil(events.line)
+      ).forEach(() => {
+        this.screen.done();
+        require('cli-cursor').show();
+        // 抛出特殊的错误来表示 ESC 键被按下
+        const err = new Error('ESC key pressed');
+        err.isEscape = true;
+        this.done(err);
+      });
+
+      events.normalizedUpKey.pipe(require('rxjs/operators').takeUntil(events.line)).forEach(this.onUpKey.bind(this));
+      events.normalizedDownKey.pipe(require('rxjs/operators').takeUntil(events.line)).forEach(this.onDownKey.bind(this));
+      events.numberKey.pipe(require('rxjs/operators').takeUntil(events.line)).forEach(this.onNumberKey.bind(this));
+      events.line
+        .pipe(
+          require('rxjs/operators').take(1),
+          require('rxjs/operators').map(this.getCurrentValue.bind(this)),
+          require('rxjs/operators').flatMap((value) =>
+            require('run-async')(self.opt.filter)(value, self.answers).catch((err) => err)
+          )
+        )
+        .forEach(this.onSubmit.bind(this));
+
+      require('cli-cursor').hide();
+      this.render();
+
+      return this;
+    }
+  }
+
+  // 装饰 input 类型 prompt，添加 ESC 键支持
+  class EnhancedInputPrompt extends originalInputPrompt {
+    _run(cb) {
+      const self = this;
+      this.done = cb;
+
+      const events = require('/Users/tendollar/Code/changeModel/claude-profile-npm/node_modules/inquirer/lib/utils/events')(this.rl);
+
+      // 监听 ESC 键事件
+      events.keypress.pipe(
+        require('rxjs/operators').filter(({ key }) => key && key.name === 'escape'),
+        require('rxjs/operators').takeUntil(events.line)
+      ).forEach(() => {
+        this.screen.done();
+        // 抛出特殊的错误来表示 ESC 键被按下
+        const err = new Error('ESC key pressed');
+        err.isEscape = true;
+        this.done(err);
+      });
+
+      const submit = events.line.pipe(require('rxjs/operators').map(this.filterInput.bind(this)));
+      const validation = this.handleSubmitEvents(submit);
+      validation.success.forEach(this.onEnd.bind(this));
+      validation.error.forEach(this.onError.bind(this));
+      events.keypress.pipe(require('rxjs/operators').takeUntil(validation.success)).forEach(this.onKeypress.bind(this));
+
+      this.render();
+      return this;
+    }
+  }
+
+  // 装饰 confirm 类型 prompt，添加 ESC 键支持
+  class EnhancedConfirmPrompt extends originalConfirmPrompt {
+    _run(cb) {
+      const self = this;
+      this.done = cb;
+
+      const events = require('/Users/tendollar/Code/changeModel/claude-profile-npm/node_modules/inquirer/lib/utils/events')(this.rl);
+
+      // 监听 ESC 键事件
+      events.keypress.pipe(
+        require('rxjs/operators').filter(({ key }) => key && key.name === 'escape'),
+        require('rxjs/operators').takeUntil(events.line)
+      ).forEach(() => {
+        this.screen.done();
+        // 抛出特殊的错误来表示 ESC 键被按下
+        const err = new Error('ESC key pressed');
+        err.isEscape = true;
+        this.done(err);
+      });
+
+      events.keypress.pipe(require('rxjs/operators').takeUntil(events.line)).forEach(this.onKeypress.bind(this));
+      events.line.pipe(require('rxjs/operators').take(1)).forEach(this.onEnd.bind(this));
+
+      this.render();
+      return this;
+    }
+  }
+
+  // 重新注册装饰后的 prompt 类型
+  inquirer.prompt.registerPrompt('list', EnhancedListPrompt);
+  inquirer.prompt.registerPrompt('input', EnhancedInputPrompt);
+  inquirer.prompt.registerPrompt('confirm', EnhancedConfirmPrompt);
+
+  // 装饰 prompt 函数，以便更好地处理 ESC 键事件
+  const enhancedPrompt = function(questions, answers) {
+    return originalPrompt(questions, answers).catch(err => {
+      if (err && err.isEscape) {
+        // 重新抛出以允许上层代码识别
+        throw err;
+      }
+      return Promise.reject(err);
+    });
+  };
+
+  // 复制原始 prompt 函数的属性
+  Object.assign(enhancedPrompt, originalPrompt);
+  inquirer.prompt = enhancedPrompt;
+}
+
+// 初始化 ESC 键支持
+enhanceInquirerForEscapeKey();
+
 // 配置路径
 const PROFILES_DIR = path.join(os.homedir(), '.claude-profiles');
 const CONFIG_FILE = path.join(os.homedir(), '.claude', 'settings.json');
@@ -76,15 +208,26 @@ async function mainMenu() {
     { name: colors.green('7.') + ' 重命名配置', value: '7' }
   ];
 
-  const answer = await inquirer.prompt({
-    type: 'list',
-    name: 'choice',
-    message: colors.blue('请选择操作：'),
-    choices: choices,
-    loop: false
-  });
+  try {
+    const answer = await inquirer.prompt({
+      type: 'list',
+      name: 'choice',
+      message: colors.blue('请选择操作：') + colors.dim(' (按 ESC 退出)'),
+      choices: choices,
+      loop: false
+    });
 
-  return answer.choice;
+    return answer.choice;
+  } catch (err) {
+    // 捕获 ESC 键事件
+    if (err && err.isEscape) {
+      console.log('');
+      console.log(colors.green('再见！'));
+      process.exit(0);
+    }
+    // 其他错误重新抛出
+    throw err;
+  }
 }
 
 // 列出所有配置
@@ -130,12 +273,20 @@ async function listProfiles() {
 
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回主菜单...'),
-    default: true
-  });
+  try {
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回主菜单...') + colors.dim(' (按 ESC 返回)'),
+      default: true
+    });
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
+  }
 }
 
 // 添加新配置
@@ -146,95 +297,103 @@ async function addProfile() {
   console.log(colors.blue('添加新配置'));
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  const answers = await inquirer.prompt([
-    {
-      type: 'input',
-      name: 'name',
-      message: colors.cyan('配置名称 (例如: official, bigmodel):'),
-      validate: (value) => value.trim() !== '',
-      filter: (value) => value.trim()
-    },
-    {
-      type: 'input',
-      name: 'key',
-      message: colors.cyan('API Key:'),
-      validate: (value) => value.trim() !== '',
-      filter: (value) => value.trim()
-    },
-    {
-      type: 'input',
-      name: 'url',
-      message: colors.cyan('Base URL (默认: https://api.anthropic.com):'),
-      default: 'https://api.anthropic.com',
-      filter: (value) => value.trim() || 'https://api.anthropic.com'
-    },
-    {
-      type: 'list',
-      name: 'model',
-      message: colors.cyan('模型:'),
-      choices: [
-        { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
-        { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
-        { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
-        new inquirer.Separator(),
-        { name: '其他 (手动输入)', value: 'custom' }
-      ],
-      default: 'claude-sonnet-4-5-20250929'
-    },
-    {
-      type: 'input',
-      name: 'customModel',
-      message: colors.cyan('请输入模型名称:'),
-      when: (answers) => answers.model === 'custom',
-      validate: (value) => value.trim() !== '',
-      filter: (value) => value.trim()
+  try {
+    const answers = await inquirer.prompt([
+      {
+        type: 'input',
+        name: 'name',
+        message: colors.cyan('配置名称 (例如: official, bigmodel):') + colors.dim(' (按 ESC 返回)'),
+        validate: (value) => value.trim() !== '',
+        filter: (value) => value.trim()
+      },
+      {
+        type: 'input',
+        name: 'key',
+        message: colors.cyan('API Key:') + colors.dim(' (按 ESC 返回)'),
+        validate: (value) => value.trim() !== '',
+        filter: (value) => value.trim()
+      },
+      {
+        type: 'input',
+        name: 'url',
+        message: colors.cyan('Base URL (默认: https://api.anthropic.com):') + colors.dim(' (按 ESC 返回)'),
+        default: 'https://api.anthropic.com',
+        filter: (value) => value.trim() || 'https://api.anthropic.com'
+      },
+      {
+        type: 'list',
+        name: 'model',
+        message: colors.cyan('模型:') + colors.dim(' (按 ESC 返回)'),
+        choices: [
+          { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
+          { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
+          { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
+          new inquirer.Separator(),
+          { name: '其他 (手动输入)', value: 'custom' }
+        ],
+        default: 'claude-sonnet-4-5-20250929'
+      },
+      {
+        type: 'input',
+        name: 'customModel',
+        message: colors.cyan('请输入模型名称:') + colors.dim(' (按 ESC 返回)'),
+        when: (answers) => answers.model === 'custom',
+        validate: (value) => value.trim() !== '',
+        filter: (value) => value.trim()
+      }
+    ]);
+
+    const profileName = answers.name;
+    const apiKey = answers.key;
+    const baseUrl = answers.url;
+    const model = answers.model === 'custom' ? answers.customModel : answers.model;
+
+    const profileFile = path.join(PROFILES_DIR, profileName + '.json');
+
+    if (fs.existsSync(profileFile)) {
+      console.log('');
+      console.log(colors.red('✓ 配置文件 \'' + profileName + '\' 已存在'));
+      await inquirer.prompt({
+        type: 'confirm',
+        name: 'continue',
+        message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+        default: true
+      });
+      return;
     }
-  ]);
 
-  const profileName = answers.name;
-  const apiKey = answers.key;
-  const baseUrl = answers.url;
-  const model = answers.model === 'custom' ? answers.customModel : answers.model;
+    const config = {
+      env: {
+        ANTHROPIC_AUTH_TOKEN: apiKey,
+        ANTHROPIC_BASE_URL: baseUrl,
+        API_TIMEOUT_MS: '3000000',
+        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+      },
+      model: model
+    };
 
-  const profileFile = path.join(PROFILES_DIR, profileName + '.json');
+    fs.writeFileSync(profileFile, JSON.stringify(config, null, 2));
 
-  if (fs.existsSync(profileFile)) {
     console.log('');
-    console.log(colors.red('✓ 配置文件 \'' + profileName + '\' 已存在'));
+    console.log(colors.green('✓ 配置文件已创建'));
+    console.log('  名称: ' + profileName);
+    console.log('  API Key: ' + apiKey.substring(0, 10) + '...');
+    console.log('  Base URL: ' + baseUrl);
+    console.log('  模型: ' + model);
+
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
-    return;
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
   }
-
-  const config = {
-    env: {
-      ANTHROPIC_AUTH_TOKEN: apiKey,
-      ANTHROPIC_BASE_URL: baseUrl,
-      API_TIMEOUT_MS: '3000000',
-      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
-    },
-    model: model
-  };
-
-  fs.writeFileSync(profileFile, JSON.stringify(config, null, 2));
-
-  console.log('');
-  console.log(colors.green('✓ 配置文件已创建'));
-  console.log('  名称: ' + profileName);
-  console.log('  API Key: ' + apiKey.substring(0, 10) + '...');
-  console.log('  Base URL: ' + baseUrl);
-  console.log('  模型: ' + model);
-
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
 }
 
 // 切换配置
@@ -254,7 +413,7 @@ async function switchProfile() {
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
     return;
@@ -280,50 +439,58 @@ async function switchProfile() {
   choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
   choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await inquirer.prompt({
-    type: 'list',
-    name: 'profileName',
-    message: colors.blue('选择要切换的配置：'),
-    choices: choices,
-    loop: false
-  });
+  try {
+    const answer = await inquirer.prompt({
+      type: 'list',
+      name: 'profileName',
+      message: colors.blue('选择要切换的配置：') + colors.dim(' (按 ESC 返回)'),
+      choices: choices,
+      loop: false
+    });
 
-  if (answer.profileName === 'back') {
-    return;
+    if (answer.profileName === 'back') {
+      return;
+    }
+
+    const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
+
+    // 备份当前配置
+    if (fs.existsSync(CONFIG_FILE)) {
+      const backupFile = CONFIG_FILE + '.backup.' + new Date().toISOString().replace(/[:.]/g, '-');
+      fs.copyFileSync(CONFIG_FILE, backupFile);
+    }
+
+    // 复制配置文件
+    fs.copyFileSync(profileFile, CONFIG_FILE);
+
+    // 记录当前配置
+    fs.writeFileSync(CURRENT_PROFILE_FILE, answer.profileName);
+
+    // 显示配置信息
+    const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
+    const baseUrl = profile.env && profile.env.ANTHROPIC_BASE_URL ? profile.env.ANTHROPIC_BASE_URL : 'N/A';
+    const model = profile.model || 'N/A';
+
+    console.log('');
+    console.log(colors.green('✓ 已切换到配置文件: ' + answer.profileName));
+    console.log('  Base URL: ' + baseUrl);
+    console.log('  模型: ' + model);
+    console.log('');
+    console.log(colors.yellow('⚠️  请重启 Claude Code 以使更改生效'));
+
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+      default: true
+    });
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
   }
-
-  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
-
-  // 备份当前配置
-  if (fs.existsSync(CONFIG_FILE)) {
-    const backupFile = CONFIG_FILE + '.backup.' + new Date().toISOString().replace(/[:.]/g, '-');
-    fs.copyFileSync(CONFIG_FILE, backupFile);
-  }
-
-  // 复制配置文件
-  fs.copyFileSync(profileFile, CONFIG_FILE);
-
-  // 记录当前配置
-  fs.writeFileSync(CURRENT_PROFILE_FILE, answer.profileName);
-
-  // 显示配置信息
-  const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
-  const baseUrl = profile.env && profile.env.ANTHROPIC_BASE_URL ? profile.env.ANTHROPIC_BASE_URL : 'N/A';
-  const model = profile.model || 'N/A';
-
-  console.log('');
-  console.log(colors.green('✓ 已切换到配置文件: ' + answer.profileName));
-  console.log('  Base URL: ' + baseUrl);
-  console.log('  模型: ' + model);
-  console.log('');
-  console.log(colors.yellow('⚠️  请重启 Claude Code 以使更改生效'));
-
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
 }
 
 // 删除配置
@@ -343,7 +510,7 @@ async function deleteProfile() {
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
     return;
@@ -367,54 +534,62 @@ async function deleteProfile() {
   choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
   choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await inquirer.prompt({
-    type: 'list',
-    name: 'profileName',
-    message: colors.blue('选择要删除的配置：'),
-    choices: choices,
-    loop: false
-  });
+  try {
+    const answer = await inquirer.prompt({
+      type: 'list',
+      name: 'profileName',
+      message: colors.blue('选择要删除的配置：') + colors.dim(' (按 ESC 返回)'),
+      choices: choices,
+      loop: false
+    });
 
-  if (answer.profileName === 'back') {
-    return;
-  }
+    if (answer.profileName === 'back') {
+      return;
+    }
 
-  const confirm = await inquirer.prompt({
-    type: 'confirm',
-    name: 'confirm',
-    message: colors.red('确定要删除配置 \'' + answer.profileName + '\' 吗?'),
-    default: false
-  });
+    const confirm = await inquirer.prompt({
+      type: 'confirm',
+      name: 'confirm',
+      message: colors.red('确定要删除配置 \'' + answer.profileName + '\' 吗?') + colors.dim(' (按 ESC 取消)'),
+      default: false
+    });
 
-  if (!confirm.confirm) {
+    if (!confirm.confirm) {
+      console.log('');
+      console.log(colors.yellow('已取消'));
+      await inquirer.prompt({
+        type: 'confirm',
+        name: 'continue',
+        message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+        default: true
+      });
+      return;
+    }
+
+    // 检查是否是当前配置
+    if (currentProfile === answer.profileName) {
+      fs.unlinkSync(CURRENT_PROFILE_FILE);
+    }
+
+    const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
+    fs.unlinkSync(profileFile);
+
     console.log('');
-    console.log(colors.yellow('已取消'));
+    console.log(colors.green('✓ 配置文件 \'' + answer.profileName + '\' 已删除'));
+
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
-    return;
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
   }
-
-  // 检查是否是当前配置
-  if (currentProfile === answer.profileName) {
-    fs.unlinkSync(CURRENT_PROFILE_FILE);
-  }
-
-  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
-  fs.unlinkSync(profileFile);
-
-  console.log('');
-  console.log(colors.green('✓ 配置文件 \'' + answer.profileName + '\' 已删除'));
-
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
 }
 
 // 显示当前配置详情
@@ -455,12 +630,20 @@ async function showCurrentConfig() {
 
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
+  try {
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+      default: true
+    });
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
+  }
 }
 
 // 编辑配置
@@ -475,7 +658,7 @@ async function editProfile() {
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
     return;
@@ -489,89 +672,97 @@ async function editProfile() {
   choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
   choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await inquirer.prompt({
-    type: 'list',
-    name: 'profileName',
-    message: colors.blue('选择要编辑的配置：'),
-    choices: choices,
-    loop: false
-  });
-
-  if (answer.profileName === 'back') {
-    return;
-  }
-
-  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
-  const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
-
-  console.log('');
-  console.log(colors.blue('编辑配置: ' + answer.profileName));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-
-  const currentKeyDisplay = profile.env.ANTHROPIC_AUTH_TOKEN.substring(0, 10) + '...';
-
-  const updates = await inquirer.prompt([
-    {
-      type: 'input',
-      name: 'apiKey',
-      message: colors.cyan('API Key [' + currentKeyDisplay + ']:'),
-      default: '',
-      filter: (value) => value.trim()
-    },
-    {
-      type: 'input',
-      name: 'baseUrl',
-      message: colors.cyan('Base URL [' + profile.env.ANTHROPIC_BASE_URL + ']:'),
-      default: '',
-      filter: (value) => value.trim()
-    },
-    {
+  try {
+    const answer = await inquirer.prompt({
       type: 'list',
-      name: 'model',
-      message: colors.cyan('模型 [' + profile.model + ']:'),
-      choices: [
-        { name: '保持不变', value: 'keep' },
-        { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
-        { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
-        { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
-        new inquirer.Separator(),
-        { name: '其他 (手动输入)', value: 'custom' }
-      ],
-      default: 'keep'
-    },
-    {
-      type: 'input',
-      name: 'customModel',
-      message: colors.cyan('请输入模型名称:'),
-      when: (answers) => answers.model === 'custom',
-      validate: (value) => value.trim() !== '',
-      filter: (value) => value.trim()
+      name: 'profileName',
+      message: colors.blue('选择要编辑的配置：') + colors.dim(' (按 ESC 返回)'),
+      choices: choices,
+      loop: false
+    });
+
+    if (answer.profileName === 'back') {
+      return;
     }
-  ]);
 
-  if (updates.apiKey) {
-    profile.env.ANTHROPIC_AUTH_TOKEN = updates.apiKey;
+    const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
+    const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
+
+    console.log('');
+    console.log(colors.blue('编辑配置: ' + answer.profileName));
+    console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+
+    const currentKeyDisplay = profile.env.ANTHROPIC_AUTH_TOKEN.substring(0, 10) + '...';
+
+    const updates = await inquirer.prompt([
+      {
+        type: 'input',
+        name: 'apiKey',
+        message: colors.cyan('API Key [' + currentKeyDisplay + ']:') + colors.dim(' (按 ESC 取消)'),
+        default: '',
+        filter: (value) => value.trim()
+      },
+      {
+        type: 'input',
+        name: 'baseUrl',
+        message: colors.cyan('Base URL [' + profile.env.ANTHROPIC_BASE_URL + ']:') + colors.dim(' (按 ESC 取消)'),
+        default: '',
+        filter: (value) => value.trim()
+      },
+      {
+        type: 'list',
+        name: 'model',
+        message: colors.cyan('模型 [' + profile.model + ']:') + colors.dim(' (按 ESC 取消)'),
+        choices: [
+          { name: '保持不变', value: 'keep' },
+          { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
+          { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
+          { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
+          new inquirer.Separator(),
+          { name: '其他 (手动输入)', value: 'custom' }
+        ],
+        default: 'keep'
+      },
+      {
+        type: 'input',
+        name: 'customModel',
+        message: colors.cyan('请输入模型名称:') + colors.dim(' (按 ESC 取消)'),
+        when: (answers) => answers.model === 'custom',
+        validate: (value) => value.trim() !== '',
+        filter: (value) => value.trim()
+      }
+    ]);
+
+    if (updates.apiKey) {
+      profile.env.ANTHROPIC_AUTH_TOKEN = updates.apiKey;
+    }
+
+    if (updates.baseUrl) {
+      profile.env.ANTHROPIC_BASE_URL = updates.baseUrl;
+    }
+
+    if (updates.model !== 'keep') {
+      profile.model = updates.model === 'custom' ? updates.customModel : updates.model;
+    }
+
+    fs.writeFileSync(profileFile, JSON.stringify(profile, null, 2));
+
+    console.log('');
+    console.log(colors.green('✓ 配置已更新'));
+
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+      default: true
+    });
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
+    }
   }
-
-  if (updates.baseUrl) {
-    profile.env.ANTHROPIC_BASE_URL = updates.baseUrl;
-  }
-
-  if (updates.model !== 'keep') {
-    profile.model = updates.model === 'custom' ? updates.customModel : updates.model;
-  }
-
-  fs.writeFileSync(profileFile, JSON.stringify(profile, null, 2));
-
-  console.log('');
-  console.log(colors.green('✓ 配置已更新'));
-
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
 }
 
 // 重命名配置
@@ -586,7 +777,7 @@ async function renameProfile() {
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
     return;
@@ -600,60 +791,68 @@ async function renameProfile() {
   choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
   choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await inquirer.prompt({
-    type: 'list',
-    name: 'oldName',
-    message: colors.blue('选择要重命名的配置：'),
-    choices: choices,
-    loop: false
-  });
+  try {
+    const answer = await inquirer.prompt({
+      type: 'list',
+      name: 'oldName',
+      message: colors.blue('选择要重命名的配置：') + colors.dim(' (按 ESC 返回)'),
+      choices: choices,
+      loop: false
+    });
 
-  if (answer.oldName === 'back') {
-    return;
-  }
+    if (answer.oldName === 'back') {
+      return;
+    }
 
-  const newName = await inquirer.prompt({
-    type: 'input',
-    name: 'newName',
-    message: colors.cyan('新名称 (当前: ' + answer.oldName + '):'),
-    validate: (value) => value.trim() !== '',
-    filter: (value) => value.trim()
-  });
+    const newName = await inquirer.prompt({
+      type: 'input',
+      name: 'newName',
+      message: colors.cyan('新名称 (当前: ' + answer.oldName + '):') + colors.dim(' (按 ESC 取消)'),
+      validate: (value) => value.trim() !== '',
+      filter: (value) => value.trim()
+    });
 
-  const oldFile = path.join(PROFILES_DIR, answer.oldName + '.json');
-  const newFile = path.join(PROFILES_DIR, newName.newName + '.json');
+    const oldFile = path.join(PROFILES_DIR, answer.oldName + '.json');
+    const newFile = path.join(PROFILES_DIR, newName.newName + '.json');
 
-  if (fs.existsSync(newFile)) {
+    if (fs.existsSync(newFile)) {
+      console.log('');
+      console.log(colors.red('✓ 配置文件 \'' + newName.newName + '\' 已存在'));
+      await inquirer.prompt({
+        type: 'confirm',
+        name: 'continue',
+        message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
+        default: true
+      });
+      return;
+    }
+
+    fs.renameSync(oldFile, newFile);
+
+    // 更新当前配置记录
+    if (fs.existsSync(CURRENT_PROFILE_FILE)) {
+      const current = fs.readFileSync(CURRENT_PROFILE_FILE, 'utf8').trim();
+      if (current === answer.oldName) {
+        fs.writeFileSync(CURRENT_PROFILE_FILE, newName.newName);
+      }
+    }
+
     console.log('');
-    console.log(colors.red('✓ 配置文件 \'' + newName.newName + '\' 已存在'));
+    console.log(colors.green('✓ 配置已重命名: ' + answer.oldName + ' -> ' + newName.newName));
+
     await inquirer.prompt({
       type: 'confirm',
       name: 'continue',
-      message: colors.cyan('按 Enter 键返回...'),
+      message: colors.cyan('按 Enter 键返回...') + colors.dim(' (按 ESC 返回)'),
       default: true
     });
-    return;
-  }
-
-  fs.renameSync(oldFile, newFile);
-
-  // 更新当前配置记录
-  if (fs.existsSync(CURRENT_PROFILE_FILE)) {
-    const current = fs.readFileSync(CURRENT_PROFILE_FILE, 'utf8').trim();
-    if (current === answer.oldName) {
-      fs.writeFileSync(CURRENT_PROFILE_FILE, newName.newName);
+  } catch (err) {
+    if (err && err.isEscape) {
+      // ESC 键返回主菜单，什么都不需要做
+    } else {
+      throw err;
     }
   }
-
-  console.log('');
-  console.log(colors.green('✓ 配置已重命名: ' + answer.oldName + ' -> ' + newName.newName));
-
-  await inquirer.prompt({
-    type: 'confirm',
-    name: 'continue',
-    message: colors.cyan('按 Enter 键返回...'),
-    default: true
-  });
 }
 
 // 向导模式主循环
@@ -665,44 +864,60 @@ async function wizardMode() {
     showHeader();
     showCurrentInfo();
 
-    const choice = await mainMenu();
+    try {
+      const choice = await mainMenu();
 
-    switch (choice) {
-      case '1':
-        await listProfiles();
-        break;
-      case '2':
-        await addProfile();
-        break;
-      case '3':
-        await switchProfile();
-        break;
-      case '4':
-        await deleteProfile();
-        break;
-      case '5':
-        await showCurrentConfig();
-        break;
-      case '6':
-        await editProfile();
-        break;
-      case '7':
-        await renameProfile();
-        break;
-      case '0':
+      switch (choice) {
+        case '1':
+          await listProfiles();
+          break;
+        case '2':
+          await addProfile();
+          break;
+        case '3':
+          await switchProfile();
+          break;
+        case '4':
+          await deleteProfile();
+          break;
+        case '5':
+          await showCurrentConfig();
+          break;
+        case '6':
+          await editProfile();
+          break;
+        case '7':
+          await renameProfile();
+          break;
+        case '0':
+          console.log('');
+          console.log(colors.green('再见！'));
+          process.exit(0);
+          break;
+        default:
+          console.log('');
+          console.log(colors.red('✓ 无效的选择，请重新输入'));
+          await inquirer.prompt({
+            type: 'confirm',
+            name: 'continue',
+            message: colors.cyan('按 Enter 键继续...') + colors.dim(' (按 ESC 返回主菜单)'),
+            default: true
+          });
+      }
+    } catch (err) {
+      if (err && err.isEscape) {
+        // ESC 键返回主菜单，重新开始循环
+        continue;
+      } else {
         console.log('');
-        console.log(colors.green('再见！'));
-        process.exit(0);
-        break;
-      default:
-        console.log('');
-        console.log(colors.red('✓ 无效的选择，请重新输入'));
+        console.log(colors.red('✓ 发生错误: ' + err.message));
         await inquirer.prompt({
           type: 'confirm',
           name: 'continue',
-          message: colors.cyan('按 Enter 键继续...'),
+          message: colors.cyan('按 Enter 键继续...') + colors.dim(' (按 ESC 退出)'),
           default: true
         });
+      }
     }
   }
 }
