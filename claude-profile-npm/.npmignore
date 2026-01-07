@@ -1,0 +1,10 @@
+node_modules/
+*.log
+.DS_Store
+.env
+.vscode/
+.idea/
+*.backup.*
+test/
+tests/
+examples/

@@ -1,0 +1,35 @@
+{
+  "name": "@wenzx95/claude-profile",
+  "version": "1.0.0",
+  "description": "Claude 配置文件管理工具 - 管理多个 API key 和模型配置，快速切换不同的 Claude 设置",
+  "main": "index.js",
+  "bin": {
+    "claude-profile": "./bin/claude-profile.js"
+  },
+  "scripts": {
+    "test": "node bin/claude-profile.js -h"
+  },
+  "keywords": [
+    "claude",
+    "anthropic",
+    "profile",
+    "config",
+    "api-key",
+    "model-switcher"
+  ],
+  "author": "wenzx95",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/wenzx95/claude-profile"
+  },
+  "engines": {
+    "node": ">=14.0.0"
+  },
+  "dependencies": {
+    "commander": "^11.1.0",
+    "chalk": "^4.1.2",
+    "inquirer": "^8.2.6",
+    "ora": "^5.4.1"
+  }
+}
