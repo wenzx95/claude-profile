@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
-const readline = require('readline');
+const inquirer = require('inquirer');
 const { program } = require('commander');
 
 // 配置路径
@@ -21,15 +21,6 @@ const colors = {
   dim: (text) => '\x1b[2m' + text + '\x1b[0m',
   bold: (text) => '\x1b[1m' + text + '\x1b[0m',
 };
-
-// 创建 readline 接口
-const rl = readline.createInterface({
-  input: process.stdin,
-  output: process.stdout
-});
-
-// 问题函数
-const question = (prompt) => new Promise(resolve => rl.question(prompt, resolve));
 
 // 初始化配置目录
 function initProfilesDir() {
@@ -71,24 +62,29 @@ function showCurrentInfo() {
   console.log('');
 }
 
-// 显示主菜单
-async function showMainMenu() {
-  console.log(colors.blue('请选择操作：'));
-  console.log('');
-  console.log('  ' + colors.green('1.') + ' 查看所有配置');
-  console.log('  ' + colors.green('2.') + ' 添加新配置');
-  console.log('  ' + colors.green('3.') + ' 切换配置');
-  console.log('  ' + colors.green('4.') + ' 删除配置');
-  console.log('  ' + colors.green('5.') + ' 查看当前配置详情');
-  console.log('  ' + colors.green('6.') + ' 编辑配置');
-  console.log('  ' + colors.green('7.') + ' 重命名配置');
-  console.log('');
-  console.log('  ' + colors.red('0.') + ' 退出');
-  console.log('');
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+// 主菜单
+async function mainMenu() {
+  const choices = [
+    { name: colors.green('1.') + ' 查看所有配置', value: '1' },
+    { name: colors.green('2.') + ' 添加新配置', value: '2' },
+    { name: colors.green('3.') + ' 切换配置', value: '3' },
+    { name: colors.green('4.') + ' 删除配置', value: '4' },
+    { name: colors.green('5.') + ' 查看当前配置详情', value: '5' },
+    { name: colors.green('6.') + ' 编辑配置', value: '6' },
+    { name: colors.green('7.') + ' 重命名配置', value: '7' },
+    new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'),
+    { name: colors.red('0.') + ' 退出', value: '0' }
+  ];
 
-  const answer = await question(colors.cyan('请输入选项 (0-7): '));
-  return answer.trim();
+  const answer = await inquirer.prompt({
+    type: 'list',
+    name: 'choice',
+    message: colors.blue('请选择操作：'),
+    choices: choices,
+    loop: false
+  });
+
+  return answer.choice;
 }
 
 // 列出所有配置
@@ -121,7 +117,6 @@ async function listProfiles() {
 
       console.log('  ' + bullet + ' ' + num + profileName + currentLabel);
 
-      // 显示配置摘要
       if (profile.env) {
         if (profile.env.ANTHROPIC_BASE_URL) {
           console.log(colors.dim('     URL: ' + profile.env.ANTHROPIC_BASE_URL));
@@ -135,7 +130,12 @@ async function listProfiles() {
 
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回主菜单...'),
+    default: true
+  });
 }
 
 // 添加新配置
@@ -145,56 +145,79 @@ async function addProfile() {
 
   console.log(colors.blue('添加新配置'));
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('');
 
-  const profileName = await question(colors.cyan('配置名称 (例如: official, bigmodel): '));
+  const answers = await inquirer.prompt([
+    {
+      type: 'input',
+      name: 'name',
+      message: colors.cyan('配置名称 (例如: official, bigmodel):'),
+      validate: (value) => value.trim() !== '',
+      filter: (value) => value.trim()
+    },
+    {
+      type: 'input',
+      name: 'key',
+      message: colors.cyan('API Key:'),
+      validate: (value) => value.trim() !== '',
+      filter: (value) => value.trim()
+    },
+    {
+      type: 'input',
+      name: 'url',
+      message: colors.cyan('Base URL (默认: https://api.anthropic.com):'),
+      default: 'https://api.anthropic.com',
+      filter: (value) => value.trim() || 'https://api.anthropic.com'
+    },
+    {
+      type: 'list',
+      name: 'model',
+      message: colors.cyan('模型:'),
+      choices: [
+        { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
+        { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
+        { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
+        new inquirer.Separator(),
+        { name: '其他 (手动输入)', value: 'custom' }
+      ],
+      default: 'claude-sonnet-4-5-20250929'
+    },
+    {
+      type: 'input',
+      name: 'customModel',
+      message: colors.cyan('请输入模型名称:'),
+      when: (answers) => answers.model === 'custom',
+      validate: (value) => value.trim() !== '',
+      filter: (value) => value.trim()
+    }
+  ]);
 
-  if (!profileName || profileName.trim() === '') {
-    console.log(colors.red('✓ 配置名称不能为空'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
-    return;
-  }
+  const profileName = answers.name;
+  const apiKey = answers.key;
+  const baseUrl = answers.url;
+  const model = answers.model === 'custom' ? answers.customModel : answers.model;
 
   const profileFile = path.join(PROFILES_DIR, profileName + '.json');
 
   if (fs.existsSync(profileFile)) {
+    console.log('');
     console.log(colors.red('✓ 配置文件 \'' + profileName + '\' 已存在'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
-  console.log('');
-  const apiKey = await question(colors.cyan('API Key: '));
-
-  if (!apiKey || apiKey.trim() === '') {
-    console.log(colors.red('✓ API Key 不能为空'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
-    return;
-  }
-
-  console.log('');
-  const baseUrlInput = await question(colors.cyan('Base URL (默认: https://api.anthropic.com): '));
-  const finalBaseUrl = baseUrlInput.trim() || 'https://api.anthropic.com';
-
-  console.log('');
-  console.log(colors.dim('常用模型:'));
-  console.log(colors.dim('  1. claude-sonnet-4-5-20250929 (推荐)'));
-  console.log(colors.dim('  2. claude-opus-4-5-20251101'));
-  console.log(colors.dim('  3. claude-haiku-4-5-20251101'));
-  console.log('');
-
-  const modelInput = await question(colors.cyan('模型 (默认: claude-sonnet-4-5-20250929): '));
-  const finalModel = modelInput.trim() || 'claude-sonnet-4-5-20250929';
-
-  // 创建配置文件
   const config = {
     env: {
       ANTHROPIC_AUTH_TOKEN: apiKey,
-      ANTHROPIC_BASE_URL: finalBaseUrl,
+      ANTHROPIC_BASE_URL: baseUrl,
       API_TIMEOUT_MS: '3000000',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
     },
-    model: finalModel
+    model: model
   };
 
   fs.writeFileSync(profileFile, JSON.stringify(config, null, 2));
@@ -203,10 +226,15 @@ async function addProfile() {
   console.log(colors.green('✓ 配置文件已创建'));
   console.log('  名称: ' + profileName);
   console.log('  API Key: ' + apiKey.substring(0, 10) + '...');
-  console.log('  Base URL: ' + finalBaseUrl);
-  console.log('  模型: ' + finalModel);
+  console.log('  Base URL: ' + baseUrl);
+  console.log('  模型: ' + model);
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 切换配置
@@ -223,39 +251,48 @@ async function switchProfile() {
 
   if (files.length === 0) {
     console.log(colors.yellow('没有可用的配置文件'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
-  console.log(colors.blue('选择要切换的配置：'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-
-  files.forEach((file, index) => {
+  const choices = files.map(file => {
     const profileName = path.basename(file, '.json');
+    const profilePath = path.join(PROFILES_DIR, file);
+    const profile = JSON.parse(fs.readFileSync(profilePath, 'utf8'));
     const isCurrent = profileName === currentProfile;
-    const currentLabel = isCurrent ? colors.green(' [当前]') : '';
-    console.log('  ' + colors.bold((index + 1) + '. ') + profileName + currentLabel);
+
+    let label = profileName;
+    if (isCurrent) {
+      label = colors.green(profileName + ' [当前]');
+    }
+
+    return {
+      name: label,
+      value: profileName
+    };
   });
 
-  console.log('  ' + colors.red('0. 返回'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
+  choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await question(colors.cyan('\n请选择 (输入编号): '));
-  const choice = parseInt(answer.trim());
+  const answer = await inquirer.prompt({
+    type: 'list',
+    name: 'profileName',
+    message: colors.blue('选择要切换的配置：'),
+    choices: choices,
+    loop: false
+  });
 
-  if (isNaN(choice) || choice < 0 || choice > files.length) {
-    console.log(colors.red('✓ 无效的选择'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+  if (answer.profileName === 'back') {
     return;
   }
 
-  if (choice === 0) {
-    return;
-  }
-
-  const selectedFile = files[choice - 1];
-  const profileName = path.basename(selectedFile, '.json');
-  const profileFile = path.join(PROFILES_DIR, selectedFile);
+  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
 
   // 备份当前配置
   if (fs.existsSync(CONFIG_FILE)) {
@@ -267,7 +304,7 @@ async function switchProfile() {
   fs.copyFileSync(profileFile, CONFIG_FILE);
 
   // 记录当前配置
-  fs.writeFileSync(CURRENT_PROFILE_FILE, profileName);
+  fs.writeFileSync(CURRENT_PROFILE_FILE, answer.profileName);
 
   // 显示配置信息
   const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
@@ -275,13 +312,18 @@ async function switchProfile() {
   const model = profile.model || 'N/A';
 
   console.log('');
-  console.log(colors.green('✓ 已切换到配置文件: ' + profileName));
+  console.log(colors.green('✓ 已切换到配置文件: ' + answer.profileName));
   console.log('  Base URL: ' + baseUrl);
   console.log('  模型: ' + model);
   console.log('');
   console.log(colors.yellow('⚠️  请重启 Claude Code 以使更改生效'));
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 删除配置
@@ -298,59 +340,81 @@ async function deleteProfile() {
 
   if (files.length === 0) {
     console.log(colors.yellow('没有可用的配置文件'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
-  console.log(colors.blue('选择要删除的配置：'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-
-  files.forEach((file, index) => {
+  const choices = files.map(file => {
     const profileName = path.basename(file, '.json');
     const isCurrent = profileName === currentProfile;
-    const currentLabel = isCurrent ? colors.green(' [当前]') : '';
-    console.log('  ' + colors.bold((index + 1) + '. ') + profileName + currentLabel);
+
+    let label = profileName;
+    if (isCurrent) {
+      label = colors.green(profileName + ' [当前]');
+    }
+
+    return {
+      name: label,
+      value: profileName
+    };
   });
 
-  console.log('  ' + colors.red('0. 返回'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
+  choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await question(colors.cyan('\n请选择 (输入编号): '));
-  const choice = parseInt(answer.trim());
+  const answer = await inquirer.prompt({
+    type: 'list',
+    name: 'profileName',
+    message: colors.blue('选择要删除的配置：'),
+    choices: choices,
+    loop: false
+  });
 
-  if (isNaN(choice) || choice < 0 || choice > files.length) {
-    console.log(colors.red('✓ 无效的选择'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+  if (answer.profileName === 'back') {
     return;
   }
 
-  if (choice === 0) {
-    return;
-  }
+  const confirm = await inquirer.prompt({
+    type: 'confirm',
+    name: 'confirm',
+    message: colors.red('确定要删除配置 \'' + answer.profileName + '\' 吗?'),
+    default: false
+  });
 
-  const selectedFile = files[choice - 1];
-  const profileName = path.basename(selectedFile, '.json');
-  const profileFile = path.join(PROFILES_DIR, selectedFile);
-
-  // 确认删除
-  console.log('');
-  const confirm = await question(colors.red('确定要删除配置 \'' + profileName + '\' 吗? (y/N): '));
-
-  if (confirm.toLowerCase() !== 'y') {
+  if (!confirm.confirm) {
+    console.log('');
     console.log(colors.yellow('已取消'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
   // 检查是否是当前配置
-  if (currentProfile === profileName) {
+  if (currentProfile === answer.profileName) {
     fs.unlinkSync(CURRENT_PROFILE_FILE);
   }
 
+  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
   fs.unlinkSync(profileFile);
-  console.log(colors.green('✓ 配置文件 \'' + profileName + '\' 已删除'));
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  console.log('');
+  console.log(colors.green('✓ 配置文件 \'' + answer.profileName + '\' 已删除'));
+
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 显示当前配置详情
@@ -391,7 +455,12 @@ async function showCurrentConfig() {
 
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 编辑配置
@@ -403,58 +472,93 @@ async function editProfile() {
 
   if (files.length === 0) {
     console.log(colors.yellow('没有可用的配置文件'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
-  console.log(colors.blue('选择要编辑的配置：'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-
-  files.forEach((file, index) => {
+  const choices = files.map(file => {
     const profileName = path.basename(file, '.json');
-    console.log('  ' + colors.bold((index + 1) + '. ') + profileName);
+    return { name: profileName, value: profileName };
   });
 
-  console.log('  ' + colors.red('0. 返回'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
+  choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await question(colors.cyan('\n请选择 (输入编号): '));
-  const choice = parseInt(answer.trim());
+  const answer = await inquirer.prompt({
+    type: 'list',
+    name: 'profileName',
+    message: colors.blue('选择要编辑的配置：'),
+    choices: choices,
+    loop: false
+  });
 
-  if (isNaN(choice) || choice < 0 || choice > files.length) {
-    console.log(colors.red('✓ 无效的选择'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+  if (answer.profileName === 'back') {
     return;
   }
 
-  if (choice === 0) {
-    return;
-  }
-
-  const selectedFile = files[choice - 1];
-  const profileName = path.basename(selectedFile, '.json');
-  const profileFile = path.join(PROFILES_DIR, selectedFile);
+  const profileFile = path.join(PROFILES_DIR, answer.profileName + '.json');
   const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
 
   console.log('');
-  console.log(colors.blue('编辑配置: ' + profileName));
+  console.log(colors.blue('编辑配置: ' + answer.profileName));
   console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-  console.log('');
 
   const currentKeyDisplay = profile.env.ANTHROPIC_AUTH_TOKEN.substring(0, 10) + '...';
-  const apiKey = await question(colors.cyan('API Key [' + currentKeyDisplay + ']: '));
-  if (apiKey.trim()) {
-    profile.env.ANTHROPIC_AUTH_TOKEN = apiKey;
+
+  const updates = await inquirer.prompt([
+    {
+      type: 'input',
+      name: 'apiKey',
+      message: colors.cyan('API Key [' + currentKeyDisplay + ']:'),
+      default: '',
+      filter: (value) => value.trim()
+    },
+    {
+      type: 'input',
+      name: 'baseUrl',
+      message: colors.cyan('Base URL [' + profile.env.ANTHROPIC_BASE_URL + ']:'),
+      default: '',
+      filter: (value) => value.trim()
+    },
+    {
+      type: 'list',
+      name: 'model',
+      message: colors.cyan('模型 [' + profile.model + ']:'),
+      choices: [
+        { name: '保持不变', value: 'keep' },
+        { name: 'claude-sonnet-4-5-20250929 (推荐)', value: 'claude-sonnet-4-5-20250929' },
+        { name: 'claude-opus-4-5-20251101', value: 'claude-opus-4-5-20251101' },
+        { name: 'claude-haiku-4-5-20251101', value: 'claude-haiku-4-5-20251101' },
+        new inquirer.Separator(),
+        { name: '其他 (手动输入)', value: 'custom' }
+      ],
+      default: 'keep'
+    },
+    {
+      type: 'input',
+      name: 'customModel',
+      message: colors.cyan('请输入模型名称:'),
+      when: (answers) => answers.model === 'custom',
+      validate: (value) => value.trim() !== '',
+      filter: (value) => value.trim()
+    }
+  ]);
+
+  if (updates.apiKey) {
+    profile.env.ANTHROPIC_AUTH_TOKEN = updates.apiKey;
   }
 
-  const baseUrlInput = await question(colors.cyan('Base URL [' + profile.env.ANTHROPIC_BASE_URL + ']: '));
-  if (baseUrlInput.trim()) {
-    profile.env.ANTHROPIC_BASE_URL = baseUrlInput;
+  if (updates.baseUrl) {
+    profile.env.ANTHROPIC_BASE_URL = updates.baseUrl;
   }
 
-  const modelInput = await question(colors.cyan('模型 [' + profile.model + ']: '));
-  if (modelInput.trim()) {
-    profile.model = modelInput;
+  if (updates.model !== 'keep') {
+    profile.model = updates.model === 'custom' ? updates.customModel : updates.model;
   }
 
   fs.writeFileSync(profileFile, JSON.stringify(profile, null, 2));
@@ -462,7 +566,12 @@ async function editProfile() {
   console.log('');
   console.log(colors.green('✓ 配置已更新'));
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 重命名配置
@@ -474,52 +583,55 @@ async function renameProfile() {
 
   if (files.length === 0) {
     console.log(colors.yellow('没有可用的配置文件'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
-  console.log(colors.blue('选择要重命名的配置：'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
-
-  files.forEach((file, index) => {
+  const choices = files.map(file => {
     const profileName = path.basename(file, '.json');
-    console.log('  ' + colors.bold((index + 1) + '. ') + profileName);
+    return { name: profileName, value: profileName };
   });
 
-  console.log('  ' + colors.red('0. 返回'));
-  console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+  choices.push(new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'));
+  choices.push({ name: colors.red('返回主菜单'), value: 'back' });
 
-  const answer = await question(colors.cyan('\n请选择 (输入编号): '));
-  const choice = parseInt(answer.trim());
+  const answer = await inquirer.prompt({
+    type: 'list',
+    name: 'oldName',
+    message: colors.blue('选择要重命名的配置：'),
+    choices: choices,
+    loop: false
+  });
 
-  if (isNaN(choice) || choice < 0 || choice > files.length) {
-    console.log(colors.red('✓ 无效的选择'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+  if (answer.oldName === 'back') {
     return;
   }
 
-  if (choice === 0) {
-    return;
-  }
+  const newName = await inquirer.prompt({
+    type: 'input',
+    name: 'newName',
+    message: colors.cyan('新名称 (当前: ' + answer.oldName + '):'),
+    validate: (value) => value.trim() !== '',
+    filter: (value) => value.trim()
+  });
 
-  const selectedFile = files[choice - 1];
-  const oldName = path.basename(selectedFile, '.json');
-
-  console.log('');
-  const newName = await question(colors.cyan('新名称 (当前: ' + oldName + '): '));
-
-  if (!newName || newName.trim() === '') {
-    console.log(colors.red('✓ 新名称不能为空'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
-    return;
-  }
-
-  const oldFile = path.join(PROFILES_DIR, oldName + '.json');
-  const newFile = path.join(PROFILES_DIR, newName + '.json');
+  const oldFile = path.join(PROFILES_DIR, answer.oldName + '.json');
+  const newFile = path.join(PROFILES_DIR, newName.newName + '.json');
 
   if (fs.existsSync(newFile)) {
-    console.log(colors.red('✓ 配置文件 \'' + newName + '\' 已存在'));
-    await question(colors.cyan('\n按 Enter 键返回...'));
+    console.log('');
+    console.log(colors.red('✓ 配置文件 \'' + newName.newName + '\' 已存在'));
+    await inquirer.prompt({
+      type: 'confirm',
+      name: 'continue',
+      message: colors.cyan('按 Enter 键返回...'),
+      default: true
+    });
     return;
   }
 
@@ -528,14 +640,20 @@ async function renameProfile() {
   // 更新当前配置记录
   if (fs.existsSync(CURRENT_PROFILE_FILE)) {
     const current = fs.readFileSync(CURRENT_PROFILE_FILE, 'utf8').trim();
-    if (current === oldName) {
-      fs.writeFileSync(CURRENT_PROFILE_FILE, newName);
+    if (current === answer.oldName) {
+      fs.writeFileSync(CURRENT_PROFILE_FILE, newName.newName);
     }
   }
 
-  console.log(colors.green('✓ 配置已重命名: ' + oldName + ' -> ' + newName));
+  console.log('');
+  console.log(colors.green('✓ 配置已重命名: ' + answer.oldName + ' -> ' + newName.newName));
 
-  await question(colors.cyan('\n按 Enter 键返回...'));
+  await inquirer.prompt({
+    type: 'confirm',
+    name: 'continue',
+    message: colors.cyan('按 Enter 键返回...'),
+    default: true
+  });
 }
 
 // 向导模式主循环
@@ -547,9 +665,9 @@ async function wizardMode() {
     showHeader();
     showCurrentInfo();
 
-    const choice = await showMainMenu();
+    const choice = await mainMenu();
 
-    switch (choice.trim()) {
+    switch (choice) {
       case '1':
         await listProfiles();
         break;
@@ -574,12 +692,17 @@ async function wizardMode() {
       case '0':
         console.log('');
         console.log(colors.green('再见！'));
-        rl.close();
         process.exit(0);
         break;
       default:
+        console.log('');
         console.log(colors.red('✓ 无效的选择，请重新输入'));
-        await question(colors.cyan('\n按 Enter 键继续...'));
+        await inquirer.prompt({
+          type: 'confirm',
+          name: 'continue',
+          message: colors.cyan('按 Enter 键继续...'),
+          default: true
+        });
     }
   }
 }
@@ -697,19 +820,14 @@ function cliSwitchProfile(profileName) {
     process.exit(1);
   }
 
-  // 备份当前配置
   if (fs.existsSync(CONFIG_FILE)) {
     const backupFile = CONFIG_FILE + '.backup.' + new Date().toISOString().replace(/[:.]/g, '-');
     fs.copyFileSync(CONFIG_FILE, backupFile);
   }
 
-  // 复制配置文件
   fs.copyFileSync(profileFile, CONFIG_FILE);
-
-  // 记录当前配置
   fs.writeFileSync(CURRENT_PROFILE_FILE, profileName);
 
-  // 显示配置信息
   const profile = JSON.parse(fs.readFileSync(profileFile, 'utf8'));
   const baseUrl = profile.env && profile.env.ANTHROPIC_BASE_URL ? profile.env.ANTHROPIC_BASE_URL : 'N/A';
   const model = profile.model || 'N/A';
@@ -773,7 +891,6 @@ function cliDeleteProfile(profileName) {
     process.exit(1);
   }
 
-  // 检查是否是当前配置
   if (fs.existsSync(CURRENT_PROFILE_FILE)) {
     const currentProfile = fs.readFileSync(CURRENT_PROFILE_FILE, 'utf8').trim();
     if (currentProfile === profileName) {
@@ -809,7 +926,6 @@ function cliRenameProfile(oldName, newName) {
 
   fs.renameSync(oldFile, newFile);
 
-  // 更新当前配置记录
   if (fs.existsSync(CURRENT_PROFILE_FILE)) {
     const current = fs.readFileSync(CURRENT_PROFILE_FILE, 'utf8').trim();
     if (current === oldName) {
@@ -868,9 +984,7 @@ program
 var args = process.argv.slice(2);
 
 if (args.length === 0) {
-  // 没有参数，启动向导模式
   wizardMode();
 } else {
-  // 有参数，使用命令行模式
   program.parse();
 }
