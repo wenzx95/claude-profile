@@ -65,15 +65,15 @@ function showCurrentInfo() {
 // 主菜单
 async function mainMenu() {
   const choices = [
+    { name: colors.red('0.') + ' 退出', value: '0' },
+    new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'),
     { name: colors.green('1.') + ' 查看所有配置', value: '1' },
     { name: colors.green('2.') + ' 添加新配置', value: '2' },
     { name: colors.green('3.') + ' 切换配置', value: '3' },
     { name: colors.green('4.') + ' 删除配置', value: '4' },
     { name: colors.green('5.') + ' 查看当前配置详情', value: '5' },
     { name: colors.green('6.') + ' 编辑配置', value: '6' },
-    { name: colors.green('7.') + ' 重命名配置', value: '7' },
-    new inquirer.Separator('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━'),
-    { name: colors.red('0.') + ' 退出', value: '0' }
+    { name: colors.green('7.') + ' 重命名配置', value: '7' }
   ];
 
   const answer = await inquirer.prompt({
